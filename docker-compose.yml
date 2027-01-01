@@ -1,4 +1,4 @@
-# Our five services, from their images, are in the app profile:
+# Our services, from their images, are in the app profile:
 #   docker compose --profile app up -d --build --wait
 # Plain docker compose up still starts only the infrastructure.
 x-service: &service
@@ -260,6 +260,27 @@ services:
       <<: *webhook-env
       WEBHOOK_DATABASE_URL: postgres://webhook_owner:webhook_owner@postgres:5432/webhook?sslmode=disable
 
+  # The back office, for reviewers: its web app, and the API behind it. It
+  # calls internal APIs with the ops certificate: never open it to the internet.
+  admin:
+    <<: *service
+    build: {context: ., dockerfile: Dockerfile.admin, args: {VERSION: "${VERSION:-dev}"}}
+    image: payments/admin
+    environment:
+      <<: *env
+      ADMIN_GATEWAY_URL: http://gateway:8080
+      ADMIN_TRANSFER_URL: https://transfer:9083
+      ADMIN_WALLET_URL: https://wallet:9091
+      ADMIN_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
+      ADMIN_TLS_DIR: /run/secrets/ops_tls
+    secrets: [auth_public_key, ops_tls]
+    ports: ["127.0.0.1:8086:8086", "9086:9086"]
+    depends_on:
+      gateway: {condition: service_healthy}
+      auth: {condition: service_healthy} # the gateway starts without it, but nobody can sign in
+      transfer: {condition: service_healthy}
+      wallet: {condition: service_healthy}
+
   # Network faults, on demand, for chaos experiments: a TCP proxy that we can
   # slow down or cut, through its API on port 8474. make chaos-up puts it in
   # front of the transfer service, and of the wallet's gRPC port.
@@ -293,3 +314,5 @@ secrets:
     file: secrets/tls/notification
   gateway_tls:
     file: secrets/tls/gateway
+  ops_tls:
+    file: secrets/tls/ops

@@ -1,0 +1,16 @@
+# Like .dockerignore, plus the web app. It's only in this image, so a change to
+# a page doesn't rebuild the other services.
+*
+!go.mod
+!go.sum
+!cmd/
+!db/
+!gen/
+!internal/
+!web/
+web/*/node_modules/
+web/*/dist/
+**/*_test.go
+**/*.test.ts
+**/*.test.tsx
+**/testdata/

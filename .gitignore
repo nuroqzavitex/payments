@@ -3,3 +3,7 @@ bin/
 secrets/
 # Coverage profiles, from make cover.
 cover.out
+# The web app's packages, and its build. An empty dist stays: Go embeds it.
+web/*/node_modules/
+web/*/dist/*
+!web/*/dist/.gitkeep
