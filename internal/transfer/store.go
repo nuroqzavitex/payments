@@ -251,11 +251,17 @@ type Verdict struct {
 // was, or someone, or the timeout, decided first.
 var ErrNotInReview = fmt.Errorf("%w: transfer is not in review", apperr.ErrConflict)
 
+// ErrOwnTransfer means a reviewer tried to decide on a transfer they sent.
+var ErrOwnTransfer = fmt.Errorf("%w: another reviewer must decide on your own transfer", apperr.ErrForbidden)
+
 // Review carries out v on t: approved, on to the capture; rejected, back to
 // the sender. The verdict is recorded in the same transaction.
 func (s *Store) Review(ctx context.Context, t Transfer, v Verdict) (Transfer, error) {
 	if t.State != InReview {
 		return Transfer{}, ErrNotInReview
+	}
+	if v.Reviewer == t.UserID.String() {
+		return Transfer{}, ErrOwnTransfer
 	}
 	next, outcome, decision := FundsHeld, "succeeded", "approve"
 	if !v.Approve {
