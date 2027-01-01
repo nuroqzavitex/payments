@@ -310,6 +310,17 @@ func (h *Handler) convert(w http.ResponseWriter, r *http.Request) error {
 // routes /internal/: only our own network can reach it.
 func (h *Handler) RegisterInternal(mux *http.ServeMux) {
 	mux.Handle("GET /internal/trial-balance.csv", httpx.HandlerFunc(h.trialBalance))
+	mux.Handle("GET /internal/reconciliation", httpx.HandlerFunc(h.reconciliation))
+}
+
+// reconciliation is what the last run of the nightly job found.
+func (h *Handler) reconciliation(w http.ResponseWriter, r *http.Request) error {
+	run, err := h.svc.store.LastReconciliation(r.Context())
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, run)
+	return nil
 }
 
 // statement sends a wallet's statement for the days from and to, as CSV. It

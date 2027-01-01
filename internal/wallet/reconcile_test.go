@@ -1,11 +1,13 @@
 package wallet_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nuroqzavitex/payments/internal/platform/postgres"
 	"github.com/nuroqzavitex/payments/internal/wallet"
 )
 
@@ -55,5 +57,46 @@ func TestReconcileFindsTampering(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("Reconcile found\n%q\nwant\n%q", got, want)
+	}
+}
+
+// TestLastReconciliation writes job runs the way the job runner does, in a
+// table of its own: no test may see another's runs.
+func TestLastReconciliation(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	pool, err := postgres.NewPool(t.Context(), postgresURL, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE TEMPORARY TABLE job_runs (LIKE public.job_runs INCLUDING ALL)")
+	store := wallet.NewStore(pool)
+	if _, err := store.LastReconciliation(t.Context()); !errors.Is(err, wallet.ErrNoReconciliation) {
+		t.Fatalf("no runs: err = %v, want ErrNoReconciliation", err)
+	}
+
+	insert := `INSERT INTO job_runs (job, slot, status, summary, finished_at) VALUES `
+	exec(insert + `('reconcile', '2026-01-01', 'succeeded', '{"checks": 5, "discrepancies":
+		[{"check": "holds_account", "ref": "x", "currency": "USD", "expected": 1, "actual": 2}]}', now())`)
+	run, err := store.LastReconciliation(t.Context())
+	if err != nil || run.Status != "succeeded" || run.Checks != 5 || len(run.Discrepancies) != 1 {
+		t.Errorf("after a run: %+v, %v; want one discrepancy", run, err)
+	}
+	// A failed run is the last one. One that's still running, and another
+	// job's, are not.
+	exec(insert + `('reconcile', '2026-01-02', 'failed', '{"error": "timeout"}', now()),
+		('reconcile', '2026-01-03', 'running', NULL, NULL), ('other', '2026-01-04', 'succeeded', '{}', now())`)
+	run, err = store.LastReconciliation(t.Context())
+	if err != nil || run.Status != "failed" || run.Error != "timeout" || run.Discrepancies == nil {
+		t.Errorf("after a failed run: %+v, %v; want its error", run, err)
 	}
 }
