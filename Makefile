@@ -139,6 +139,29 @@ run-webhook:
 	@WEBHOOK_DATABASE_URL="postgres://payments:payments@localhost:5432/webhook?sslmode=disable" \
 		WEBHOOK_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/webhook $(ARGS)
 
+.PHONY: web test-web run-admin
+
+# The reviewers' web app, built into web/admin/dist, where the admin service
+# embeds it. To work on it: make run-admin, then npm run dev in web/admin.
+web:
+	@cd web/admin && npm ci --no-audit --no-fund && npm run build
+
+test-web:
+	@cd web/admin && npm ci --no-audit --no-fund && npm run check && npm test
+
+# The back office, on port 8086: run make web first.
+run-admin:
+	@go build -ldflags "-X main.version=$(VERSION)" -o bin/admin ./cmd/admin
+	@ADMIN_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/admin $(ARGS)
+
+# Makes someone who has signed up a reviewer, in the local database. They're
+# one once they sign in again: make reviewer EMAIL=dana@example.com
+.PHONY: reviewer
+reviewer:
+	@test -n "$(EMAIL)" || (echo "usage: make reviewer EMAIL=dana@example.com" && exit 1)
+	@echo "UPDATE users SET roles = '{reviewer}' WHERE email = :'email' RETURNING email, roles" | \
+		docker compose exec -T postgres psql -U payments -d auth -v email="$(EMAIL)"
+
 # A new Ed25519 key pair for signing access tokens, readable only by you. The
 # auth service gets the private key, every other service the public one.
 keys:

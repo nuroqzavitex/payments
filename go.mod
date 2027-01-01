@@ -2,6 +2,9 @@ module github.com/nuroqzavitex/payments
 
 go 1.26.12
 
+// npm packages sometimes carry Go files: they aren't ours.
+ignore ./web/admin/node_modules
+
 require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/golang-migrate/migrate/v4 v4.20.1
