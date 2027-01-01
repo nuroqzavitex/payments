@@ -251,6 +251,89 @@ func (q *Queries) InsertStep(ctx context.Context, arg InsertStepParams) error {
 	return err
 }
 
+const listSteps = `-- name: ListSteps :many
+SELECT id, transfer_id, step, outcome, detail, created_at FROM transfer_steps
+WHERE transfer_id = $1
+ORDER BY id
+`
+
+func (q *Queries) ListSteps(ctx context.Context, transferID uuid.UUID) ([]TransferStep, error) {
+	rows, err := q.db.Query(ctx, listSteps, transferID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TransferStep
+	for rows.Next() {
+		var i TransferStep
+		if err := rows.Scan(
+			&i.ID,
+			&i.TransferID,
+			&i.Step,
+			&i.Outcome,
+			&i.Detail,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserTransfers = `-- name: ListUserTransfers :many
+SELECT id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, trace_context FROM transfers
+WHERE user_id = $1 AND id <> $2
+ORDER BY created_at DESC
+LIMIT $3
+`
+
+type ListUserTransfersParams struct {
+	UserID   uuid.UUID
+	ExceptID uuid.UUID
+	PageSize int32
+}
+
+// A user's latest transfers, except one.
+func (q *Queries) ListUserTransfers(ctx context.Context, arg ListUserTransfersParams) ([]Transfer, error) {
+	rows, err := q.db.Query(ctx, listUserTransfers, arg.UserID, arg.ExceptID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Transfer
+	for rows.Next() {
+		var i Transfer
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.IdempotencyKey,
+			&i.FromWalletID,
+			&i.ToWalletID,
+			&i.Amount,
+			&i.Currency,
+			&i.State,
+			&i.FailureReason,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TraceContext,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const retryTransfer = `-- name: RetryTransfer :execrows
 UPDATE transfers
 SET attempts = attempts + 1, next_attempt_at = $1, version = version + 1, updated_at = now()

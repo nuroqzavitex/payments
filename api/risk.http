@@ -9,6 +9,15 @@
 # The review API is on the transfer service's internal port, 9083, over mTLS:
 # our ops tools call it with their certificate, for a reviewer who signed in.
 # REST Client can't show a certificate, so reviews are sent with curl.
+#
+#   ops="--cacert secrets/tls/ops/ca.pem --cert secrets/tls/ops/cert.pem --key secrets/tls/ops/key.pem"
+#   curl $ops -H "Authorization: Bearer $DANA" "https://localhost:9083/internal/reviews?limit=20"
+#   curl $ops -H "Authorization: Bearer $DANA" https://localhost:9083/internal/transfers/$ID
+#   curl $ops -H "Authorization: Bearer $DANA" -d '{"note": "Called Alice."}' \
+#     https://localhost:9083/internal/transfers/$ID/approve
+#
+# $DANA is a reviewer's access token. The auth database's owner makes someone
+# a reviewer, and their next token says so.
 
 ### Alice signs up
 POST {{baseUrl}}/v1/auth/register

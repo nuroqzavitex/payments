@@ -215,13 +215,19 @@ func enqueue(ctx context.Context, q *transferdb.Queries, t Transfer) error {
 	})
 }
 
-// Decide records the risk engine's assessment of transfer id.
+// Decide records the risk engine's assessment of transfer id, and the
+// signals behind it.
 func (s *Store) Decide(ctx context.Context, id uuid.UUID, a risk.Assessment) error {
+	signals, err := json.Marshal(a.Signals)
+	if err != nil {
+		return fmt.Errorf("encode signals: %w", err)
+	}
 	return s.q.InsertDecision(ctx, transferdb.InsertDecisionParams{
 		TransferID: id,
 		Decision:   a.Decision.String(),
 		Reasons:    a.Reasons,
 		DecidedBy:  "risk engine",
+		Signals:    signals,
 	})
 }
 

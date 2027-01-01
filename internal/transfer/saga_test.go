@@ -60,10 +60,12 @@ func (w *fakeWallet) Release(_ context.Context, t transfer.Transfer) error {
 // fakeRisk decides every transfer the same way: Allow, unless a test says.
 type fakeRisk struct {
 	decision risk.Decision
+	reasons  []string
+	signals  risk.Signals
 }
 
 func (f *fakeRisk) Screen(context.Context, transfer.Transfer) (risk.Assessment, error) {
-	return risk.Assessment{Decision: f.decision}, nil
+	return risk.Assessment{Decision: f.decision, Reasons: f.reasons, Signals: f.signals}, nil
 }
 
 type sagaTest struct {

@@ -45,3 +45,15 @@ WHERE id = @id AND version = @version;
 -- name: InsertStep :exec
 INSERT INTO transfer_steps (transfer_id, step, outcome, detail)
 VALUES ($1, $2, $3, $4);
+
+-- name: ListSteps :many
+SELECT * FROM transfer_steps
+WHERE transfer_id = $1
+ORDER BY id;
+
+-- name: ListUserTransfers :many
+-- A user's latest transfers, except one.
+SELECT * FROM transfers
+WHERE user_id = @user_id AND id <> @except_id
+ORDER BY created_at DESC
+LIMIT @page_size;
