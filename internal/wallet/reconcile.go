@@ -2,6 +2,8 @@ package wallet
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nuroqzavitex/payments/internal/platform/apperr"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
@@ -98,6 +101,37 @@ func ReconcileJob(s *Store, logger *slog.Logger) func(context.Context) (any, err
 		}
 		return r, err
 	}
+}
+
+// A ReconciliationRun is a finished run of the reconciliation job. One that
+// failed found nothing out: its Error says why.
+type ReconciliationRun struct {
+	Status     string    `json:"status"` // succeeded or failed
+	FinishedAt time.Time `json:"finished_at"`
+	Error      string    `json:"error,omitempty"`
+	Reconciliation
+}
+
+// ErrNoReconciliation means the job hasn't finished a run yet.
+var ErrNoReconciliation = fmt.Errorf("reconciliation %w", apperr.ErrNotFound)
+
+// LastReconciliation returns the last finished run, as the job recorded it.
+func (s *Store) LastReconciliation(ctx context.Context) (ReconciliationRun, error) {
+	run := ReconciliationRun{Reconciliation: Reconciliation{Discrepancies: []Discrepancy{}}}
+	var summary []byte
+	err := s.reports.QueryRow(ctx, `SELECT status, finished_at, summary FROM job_runs
+		WHERE job = 'reconcile' AND status <> 'running'
+		ORDER BY slot DESC LIMIT 1`).Scan(&run.Status, &run.FinishedAt, &summary)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReconciliationRun{}, ErrNoReconciliation
+	}
+	if err == nil {
+		err = json.Unmarshal(summary, &run)
+	}
+	if err != nil {
+		return ReconciliationRun{}, fmt.Errorf("last reconciliation: %w", err)
+	}
+	return run, nil
 }
 
 // RegisterMetrics reports what the last reconciliation found, read from the
