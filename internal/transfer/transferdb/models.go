@@ -42,6 +42,7 @@ type RiskDecision struct {
 	DecidedBy  string
 	Note       string
 	CreatedAt  time.Time
+	Signals    []byte
 }
 
 type Transfer struct {

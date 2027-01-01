@@ -1,6 +1,7 @@
 package risk_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,36 @@ func TestEngine(t *testing.T) {
 			got := strings.Join(append([]string{a.Decision.String()}, a.Reasons...), " ")
 			if got != tt.want {
 				t.Errorf("Evaluate = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestSignalsJSON checks what we keep with every decision: an unknown
+// velocity must never look like a zero.
+func TestSignalsJSON(t *testing.T) {
+	t.Parallel()
+	s := risk.Signals{
+		Amount: 150_000, Recent: risk.Recent{Count: 2, Amount: 151_500},
+		ReceiverAge: 90 * time.Second, PaidBefore: true,
+	}
+	unknown := s
+	unknown.Recent, unknown.RecentUnknown = risk.Recent{}, true
+	tests := []struct {
+		name    string
+		signals risk.Signals
+		want    string
+	}{
+		{"all known", s, `{"amount_usd_cents":150000,"recent":{"count":2,"amount_usd_cents":151500},` +
+			`"receiver_frozen":false,"receiver_age_seconds":90,"paid_before":true}`},
+		{"velocity unknown", unknown, `{"amount_usd_cents":150000,"recent":null,` +
+			`"receiver_frozen":false,"receiver_age_seconds":90,"paid_before":true}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := json.Marshal(tt.signals)
+			if err != nil || string(got) != tt.want {
+				t.Errorf("Marshal = %s, %v; want %s", got, err, tt.want)
 			}
 		})
 	}

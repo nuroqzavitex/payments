@@ -7,13 +7,14 @@ package transferdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 const insertDecision = `-- name: InsertDecision :exec
-INSERT INTO risk_decisions (transfer_id, decision, reasons, decided_by, note)
-VALUES ($1, $2, coalesce($3::text[], '{}'), $4, $5)
+INSERT INTO risk_decisions (transfer_id, decision, reasons, decided_by, note, signals)
+VALUES ($1, $2, coalesce($3::text[], '{}'), $4, $5, $6)
 `
 
 type InsertDecisionParams struct {
@@ -22,6 +23,7 @@ type InsertDecisionParams struct {
 	Reasons    []string
 	DecidedBy  string
 	Note       string
+	Signals    []byte
 }
 
 func (q *Queries) InsertDecision(ctx context.Context, arg InsertDecisionParams) error {
@@ -31,8 +33,113 @@ func (q *Queries) InsertDecision(ctx context.Context, arg InsertDecisionParams) 
 		arg.Reasons,
 		arg.DecidedBy,
 		arg.Note,
+		arg.Signals,
 	)
 	return err
+}
+
+const listDecisions = `-- name: ListDecisions :many
+SELECT id, transfer_id, decision, reasons, decided_by, note, created_at, signals FROM risk_decisions
+WHERE transfer_id = $1
+ORDER BY id
+`
+
+func (q *Queries) ListDecisions(ctx context.Context, transferID uuid.UUID) ([]RiskDecision, error) {
+	rows, err := q.db.Query(ctx, listDecisions, transferID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RiskDecision
+	for rows.Next() {
+		var i RiskDecision
+		if err := rows.Scan(
+			&i.ID,
+			&i.TransferID,
+			&i.Decision,
+			&i.Reasons,
+			&i.DecidedBy,
+			&i.Note,
+			&i.CreatedAt,
+			&i.Signals,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReviews = `-- name: ListReviews :many
+SELECT t.id, t.user_id, t.idempotency_key, t.from_wallet_id, t.to_wallet_id, t.amount, t.currency, t.state, t.failure_reason, t.attempts, t.next_attempt_at, t.version, t.created_at, t.updated_at, t.trace_context, d.reasons, d.signals
+FROM transfers t
+LEFT JOIN LATERAL (
+    SELECT reasons, signals FROM risk_decisions
+    WHERE transfer_id = t.id AND decision = 'review'
+    ORDER BY id DESC
+    LIMIT 1
+) d ON true
+WHERE t.state = 'in_review'
+  AND (t.next_attempt_at, t.id) > ($1::timestamptz, $2::uuid)
+ORDER BY t.next_attempt_at, t.id
+LIMIT $3
+`
+
+type ListReviewsParams struct {
+	AfterTime time.Time
+	AfterID   uuid.UUID
+	PageSize  int32
+}
+
+type ListReviewsRow struct {
+	Transfer Transfer
+	Reasons  []string
+	Signals  []byte
+}
+
+// Transfers waiting for a reviewer, after a given place in the queue, with
+// the decision that sent them there. A hold that's retried is screened again,
+// so there can be more than one: the last one counts. A LEFT JOIN, so that held
+// money is never missing from the queue.
+func (q *Queries) ListReviews(ctx context.Context, arg ListReviewsParams) ([]ListReviewsRow, error) {
+	rows, err := q.db.Query(ctx, listReviews, arg.AfterTime, arg.AfterID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReviewsRow
+	for rows.Next() {
+		var i ListReviewsRow
+		if err := rows.Scan(
+			&i.Transfer.ID,
+			&i.Transfer.UserID,
+			&i.Transfer.IdempotencyKey,
+			&i.Transfer.FromWalletID,
+			&i.Transfer.ToWalletID,
+			&i.Transfer.Amount,
+			&i.Transfer.Currency,
+			&i.Transfer.State,
+			&i.Transfer.FailureReason,
+			&i.Transfer.Attempts,
+			&i.Transfer.NextAttemptAt,
+			&i.Transfer.Version,
+			&i.Transfer.CreatedAt,
+			&i.Transfer.UpdatedAt,
+			&i.Transfer.TraceContext,
+			&i.Reasons,
+			&i.Signals,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const paidBefore = `-- name: PaidBefore :one

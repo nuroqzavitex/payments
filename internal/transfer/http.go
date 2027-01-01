@@ -118,8 +118,38 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 // The gateway never routes /internal/: only our ops tools can reach it, with
 // their certificate, for a reviewer who signed in.
 func (h *Handler) RegisterInternal(mux *http.ServeMux) {
+	mux.Handle("GET /internal/reviews", httpx.HandlerFunc(h.reviews))
+	mux.Handle("GET /internal/transfers/{id}", httpx.HandlerFunc(h.details))
 	mux.Handle("POST /internal/transfers/{id}/approve", httpx.HandlerFunc(h.review(true)))
 	mux.Handle("POST /internal/transfers/{id}/reject", httpx.HandlerFunc(h.review(false)))
+}
+
+// reviews is the review queue, a page at a time.
+func (h *Handler) reviews(w http.ResponseWriter, r *http.Request) error {
+	limit, err := httpx.QueryInt(r, "limit", DefaultPageSize)
+	if err != nil {
+		return err
+	}
+	page, err := h.store.Reviews(r.Context(), r.URL.Query().Get("cursor"), limit)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, page)
+	return nil
+}
+
+// details is everything about one transfer, whoever sent it.
+func (h *Handler) details(w http.ResponseWriter, r *http.Request) error {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return ErrTransferNotFound
+	}
+	d, err := h.store.Details(r.Context(), id)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, d)
+	return nil
 }
 
 // review records a reviewer's verdict, and wakes the orchestrator to carry
