@@ -1,10 +1,12 @@
 package transfer_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nuroqzavitex/payments/internal/platform/apperr"
 	"github.com/nuroqzavitex/payments/internal/transfer"
 	"github.com/nuroqzavitex/payments/internal/transfer/risk"
 )
@@ -98,5 +100,30 @@ func TestReviewAudited(t *testing.T) {
 		tr.ID.String()).Scan(&actor, &action)
 	if err != nil || actor != verdict.Reviewer || action != "transfer.approve" {
 		t.Errorf("audit log: %q %q, %v; want %q transfer.approve", actor, action, err, verdict.Reviewer)
+	}
+}
+
+// TestReviewOwnTransfer checks that it takes two people: a reviewer can't
+// wave through the money they're sending.
+func TestReviewOwnTransfer(t *testing.T) {
+	t.Parallel()
+	s := newSaga(t)
+	s.risk.decision = risk.Review
+	tr := s.create(t)
+	if _, err := s.orch.RunOnce(t.Context()); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	tr, err := s.store.Get(t.Context(), tr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, approve := range []bool{true, false} {
+		v := transfer.Verdict{Approve: approve, Reviewer: tr.UserID.String(), Note: "trust me"}
+		if _, err := s.store.Review(t.Context(), tr, v); !errors.Is(err, apperr.ErrForbidden) {
+			t.Errorf("approve %t: err = %v, want ErrForbidden", approve, err)
+		}
+	}
+	if got, err := s.store.Get(t.Context(), tr.ID); err != nil || got.State != transfer.InReview {
+		t.Errorf("transfer is %s, %v; want it still in review", got.State, err)
 	}
 }
