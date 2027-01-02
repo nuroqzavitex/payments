@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"context"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/nuroqzavitex/payments/internal/platform/authn"
 	"github.com/nuroqzavitex/payments/internal/platform/httpx"
+	"github.com/nuroqzavitex/payments/internal/platform/webapp"
 	"github.com/nuroqzavitex/payments/internal/wallet/walletclient"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -28,6 +30,7 @@ type Config struct {
 	IPLimit   int           // requests per minute from one IP address, to public routes
 	UserLimit int           // requests per minute from one user
 	Origins   []string      // browser apps that may call us
+	App       fs.FS         // our customers' web app: without one, only the API is here
 	Logger    *slog.Logger
 }
 
@@ -58,6 +61,12 @@ func New(cfg Config) http.Handler {
 	mux.Handle("POST /v1/auth/register", public(authTimeout, auth))
 	mux.Handle("POST /v1/auth/login", public(authTimeout, auth))
 	mux.Handle("POST /v1/auth/refresh", public(authTimeout, auth))
+	// Browsers' sessions. Their cookie comes along by itself, so another site's
+	// page mustn't get to send these.
+	session := httpx.Chain(auth, http.NewCrossOriginProtection().Handler)
+	mux.Handle("POST /v1/auth/session", public(authTimeout, session))
+	mux.Handle("POST /v1/auth/session/refresh", public(authTimeout, session))
+	mux.Handle("DELETE /v1/auth/session", public(authTimeout, session))
 	mux.Handle("/v1/auth/", private(authTimeout, auth))
 
 	wallet := &walletAPI{client: cfg.Wallet}
@@ -65,19 +74,32 @@ func New(cfg Config) http.Handler {
 	mux.Handle("GET /v1/wallets/{id}", private(walletTimeout, rpc(wallet.get)))
 	mux.Handle("GET /v1/wallets/{id}/balance", private(walletTimeout, rpc(wallet.balance)))
 	mux.Handle("POST /v1/wallets/{id}/deposits", private(walletTimeout, rpc(wallet.deposit)))
+	// Lists, for our web app: only our users read them, so they stay REST.
+	walletREST := newProxy(cfg.WalletAPI)
+	mux.Handle("GET /v1/wallets", private(walletTimeout, walletREST))
+	mux.Handle("GET /v1/wallets/{id}/entries", private(walletTimeout, walletREST))
 	// Statements are files, not messages: the wallet's REST API streams them.
-	mux.Handle("GET /v1/wallets/{id}/statement.csv", private(reportTimeout, newProxy(cfg.WalletAPI)))
+	mux.Handle("GET /v1/wallets/{id}/statement.csv", private(reportTimeout, walletREST))
 	// Quotes and conversions: only our users call them, so they stay REST.
-	mux.Handle("/v1/fx/", private(walletTimeout, newProxy(cfg.WalletAPI)))
+	mux.Handle("/v1/fx/", private(walletTimeout, walletREST))
 
 	// Transfers are sagas now: the transfer service runs them.
 	transfers := newProxy(cfg.Transfers)
 	mux.Handle("POST /v1/transfers", private(transferTimeout, transfers))
+	mux.Handle("GET /v1/transfers", private(transferTimeout, transfers))
 	mux.Handle("GET /v1/transfers/{id}", private(transferTimeout, transfers))
 
 	// Webhook endpoints and their deliveries: the webhook service checks the rest.
 	mux.Handle("/v1/webhooks/", private(webhookTimeout, newProxy(cfg.Webhooks)))
-	mux.HandleFunc("/", httpx.NotFound)
+	// Every other page is the web app's. The API, and the internal routes we
+	// don't have, still answer as an API does.
+	mux.HandleFunc("/v1/", httpx.NotFound)
+	mux.HandleFunc("/internal/", httpx.NotFound)
+	if cfg.App != nil {
+		mux.Handle("/", webapp.Handler(cfg.App))
+	} else {
+		mux.HandleFunc("/", httpx.NotFound)
+	}
 
 	// Observe goes first. We face the internet, so a client's trace context
 	// is only linked, never continued: nobody outside decides what we sample.

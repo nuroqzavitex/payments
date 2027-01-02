@@ -1,5 +1,5 @@
-# Like .dockerignore, plus the web app. It's only in this image, so a change to
-# a page doesn't rebuild the other services.
+# Like .dockerignore, plus the web apps. They're only in these images, so a
+# change to a page doesn't rebuild the other services.
 *
 !go.mod
 !go.sum

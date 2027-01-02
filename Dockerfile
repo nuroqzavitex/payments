@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# One Dockerfile for every service but admin: docker build --build-arg SERVICE=wallet .
+# One Dockerfile for every service without a web app (see Dockerfile.web): docker build --build-arg SERVICE=wallet .
 
 # Stage 1 builds, with the whole Go toolchain. None of it ships.
 FROM golang:1.26.12-alpine AS build

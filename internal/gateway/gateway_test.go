@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/nuroqzavitex/payments/internal/gateway"
 )
@@ -37,5 +39,52 @@ func TestProxy(t *testing.T) {
 	}
 	if ids := got.Values("X-Request-ID"); len(ids) != 1 {
 		t.Errorf("X-Request-ID = %v, want exactly one", ids)
+	}
+}
+
+// TestApp checks that the web app gets its pages, and nothing of the API's.
+func TestApp(t *testing.T) {
+	t.Parallel()
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("auth " + r.Method))
+	}))
+	t.Cleanup(auth.Close)
+	authURL, _ := url.Parse(auth.URL)
+	gw := gateway.New(gateway.Config{AuthURL: authURL, Redis: testRedis(t), IPLimit: 100, UserLimit: 10,
+		App:    fstest.MapFS{"index.html": {Data: []byte("the app")}},
+		Logger: slog.New(slog.DiscardHandler)})
+
+	tests := []struct {
+		method, path, site string
+		status             int
+		body               string
+	}{
+		{"GET", "/", "", 200, "the app"},
+		{"GET", "/transfers/42", "", 200, "the app"}, // a page in the app
+		{"GET", "/v1/nope", "", 404, `"not_found"`},
+		{"GET", "/internal/reviews", "", 404, `"not_found"`},
+		{"POST", "/nope", "", 405, ""},
+		{"GET", "/v1/wallets", "", 401, `"unauthenticated"`},
+		{"GET", "/v1/transfers", "", 401, `"unauthenticated"`},
+		{"POST", "/v1/auth/session", "same-origin", 200, "auth POST"},
+		{"DELETE", "/v1/auth/session", "same-origin", 200, "auth DELETE"},
+		{"POST", "/v1/auth/session/refresh", "cross-site", 403, ""},
+		{"DELETE", "/v1/auth/session", "same-site", 403, ""},
+	}
+	for _, tt := range tests {
+		req := httptest.NewRequest(tt.method, tt.path, nil)
+		if tt.site != "" {
+			req.Header.Set("Sec-Fetch-Site", tt.site)
+		}
+		rr := httptest.NewRecorder()
+		gw.ServeHTTP(rr, req)
+		if rr.Code != tt.status || !strings.Contains(rr.Body.String(), tt.body) {
+			t.Errorf("%s %s: %d %s, want %d %s", tt.method, tt.path, rr.Code, rr.Body, tt.status, tt.body)
+		}
+		// Only the app may run scripts.
+		csp := rr.Header().Get("Content-Security-Policy")
+		if app := tt.body == "the app"; strings.Contains(csp, "default-src 'self'") != app {
+			t.Errorf("%s %s: Content-Security-Policy = %q", tt.method, tt.path, csp)
+		}
 	}
 }

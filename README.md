@@ -1,12 +1,12 @@
 # Payments
 
-A payments backend in Go: customers open wallets, deposit money, convert currencies and pay each other. Reviewers decide on the risky payments in a web app. Seven services share one Go module, `github.com/nuroqzavitex/payments`. Every movement of money is recorded in a double-entry ledger.
+A payments backend in Go: customers open wallets, deposit money, convert currencies and pay each other. There's a web app for customers, and one for the reviewers who decide on risky payments. Seven services share one Go module, `github.com/nuroqzavitex/payments`. Every movement of money is recorded in a double-entry ledger.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    client([Client]) -->|HTTPS, JSON| gateway
+    client([Customer]) -->|web app, or JSON API| gateway
 
     gateway -->|HTTP| auth
     gateway -->|gRPC, HTTP| wallet
@@ -31,7 +31,7 @@ flowchart LR
 
 | Service | Ports | What it does |
 |---|---|---|
-| gateway | 8080 public, 9080 metrics, 9088 internal | The only public entry point: checks tokens, limits rates, routes requests |
+| gateway | 8080 public, 9080 metrics, 9088 internal | The only public entry point: serves the customers' web app, checks tokens, limits rates, routes requests |
 | wallet | 8081, gRPC 9081, internal 9091 | The ledger: wallets, deposits, holds, currency conversion, statements, reconciliation |
 | auth | 8082, internal 9082 | Users, passwords (argon2id), access tokens (EdDSA) and rotating refresh tokens |
 | transfer | 8083, internal 9083 | Runs transfers as sagas, with risk checks and manual review |
@@ -83,6 +83,7 @@ A step that fails for a temporary reason is retried with backoff. Every step is 
 - gRPC and internal endpoints use mutual TLS, and each one lists the services that may call it.
 - Each database has an owner role for migrations and a restricted role for the running service.
 - Only users with the `reviewer` role can decide on a transfer, and never on one they sent. Every decision goes to an audit log.
+- In the customers' web app, the refresh token is in an `HttpOnly` cookie that page scripts can't read, and the access token is only in memory.
 - The admin service keeps reviewers' tokens on the server. The browser only gets an `HttpOnly` session cookie, which ends after 30 minutes without use, or 12 hours.
 - Webhooks are signed with HMAC-SHA256, following [Standard Webhooks](https://www.standardwebhooks.com).
 
@@ -96,10 +97,13 @@ make certs   # development certificates for mutual TLS, valid for a week
 docker compose --profile app up -d --build --wait
 ```
 
-This starts the infrastructure, runs the migrations, and starts all seven services. To try the API, open [`api/gateway.http`](api/gateway.http) with the VS Code [REST Client](https://marketplace.visualstudio.com/items?itemName=humao.rest-client) extension and send the requests in order. The other files in [`api/`](api) cover transfers, currency conversion, risk reviews, webhooks and reports.
+This starts the infrastructure, runs the migrations, and starts all seven services. Open http://localhost:8080, create an account, open a wallet and add some money. To see a payment arrive, create a second account in a private window, and send it to that account's wallet ID.
+
+To try the API, open [`api/gateway.http`](api/gateway.http) with the VS Code [REST Client](https://marketplace.visualstudio.com/items?itemName=humao.rest-client) extension and send the requests in order. The other files in [`api/`](api) cover transfers, currency conversion, risk reviews, webhooks and reports.
 
 | UI | URL |
 |---|---|
+| Customers' web app | http://localhost:8080 |
 | Review desk, for reviewers | http://localhost:8086 |
 | Mailpit, for the emails | http://localhost:8025 |
 | Jaeger, for traces | http://localhost:16686 |
@@ -108,7 +112,7 @@ This starts the infrastructure, runs the migrations, and starts all seven servic
 
 ### Review a transfer
 
-Sign up through the API, then make that account a reviewer:
+Create an account in the web app, then make it a reviewer:
 
 ```bash
 make reviewer EMAIL=dana@example.com
@@ -120,7 +124,7 @@ Sign in at http://localhost:8086. The queue shows the transfers that are waiting
 
 To work on one service, start only the infrastructure with `docker compose up -d`, then run the service from source with `make run-wallet`, or `run-auth`, `run-transfer`, `run-notification`, `run-webhook` or `run-gateway`. Add `ARGS=-migrate` the first time, to create a service's tables. The gateway has none.
 
-The web app is in [`web/admin`](web/admin), in React and TypeScript, and needs Node.js 24. `make web` builds it, and `make run-admin` serves it. For changes that show up as you save, also run `npm run dev` in `web/admin`.
+The web apps are in [`web/app`](web/app), for customers, and [`web/admin`](web/admin), for reviewers. They use React and TypeScript, and need Node.js 24. `make web` builds both. The gateway serves the first, and `make run-admin` the second. For changes that show up as you save, also run `npm run dev` in the app's directory.
 
 ## Test it
 
@@ -128,14 +132,14 @@ The web app is in [`web/admin`](web/admin), in React and TypeScript, and needs N
 |---|---|
 | `make test` | Unit tests, without Docker |
 | `make test-integration` | Every test, against PostgreSQL, Redis and NATS in throwaway containers |
-| `make test-web` | The web app's type check and tests |
+| `make test-web` | The web apps' type checks and tests |
 | `make test-race` | The same, with the race detector, as in CI |
 | `make loadtest-up`, then `make loadtest` | A k6 load test of transfers through the gateway |
 | `make chaos-up`, then `go run ./cmd/chaos -duration 3m -faults chaos/gameday.sh` | Transfers while services crash and the network fails, then a check that no money was lost or moved twice |
 
 ## Deploy it
 
-One [Dockerfile](Dockerfile) builds every service except admin, which has [its own](Dockerfile.admin) because of its web app. One [Helm chart](deploy/helm/payments) deploys them all, except admin for now. [`deploy/kind`](deploy/kind) has a local Kubernetes cluster to try it on. CI lints, tests and builds the images on every push to `main`.
+One [Dockerfile](Dockerfile) builds the services, and [another](Dockerfile.web) the two with a web app inside, gateway and admin. One [Helm chart](deploy/helm/payments) deploys them all, except admin for now. [`deploy/kind`](deploy/kind) has a local Kubernetes cluster to try it on. CI lints, tests and builds the images on every push to `main`.
 
 ## Repository layout
 
@@ -143,7 +147,7 @@ One [Dockerfile](Dockerfile) builds every service except admin, which has [its o
 |---|---|
 | [`cmd/`](cmd) | One program per service, plus development tools |
 | [`internal/`](internal) | Each service's code, and what they share in [`internal/platform`](internal/platform) |
-| [`web/`](web) | The reviewers' web app |
+| [`web/`](web) | The web apps, for customers and for reviewers |
 | [`db/`](db) | Migrations and SQL queries, per database |
 | [`proto/`](proto), [`gen/`](gen) | The gRPC contract, and the code generated from it |
 | [`deploy/`](deploy) | Configuration for PostgreSQL, Prometheus, Grafana, Helm and kind |

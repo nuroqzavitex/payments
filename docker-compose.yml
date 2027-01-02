@@ -215,10 +215,10 @@ services:
       <<: *notification-env
       NOTIFICATION_DATABASE_URL: postgres://notification_owner:notification_owner@postgres:5432/notification?sslmode=disable
 
-  # The only one that faces the internet. 9080 is its metrics and probes port.
+  # The only one that faces the internet: our customers' web app, and the API. 9080 is its metrics and probes port.
   gateway:
     <<: *service
-    build: {context: ., args: {SERVICE: gateway, VERSION: "${VERSION:-dev}"}}
+    build: {context: ., dockerfile: Dockerfile.web, args: {SERVICE: gateway, APP: app, VERSION: "${VERSION:-dev}"}}
     image: payments/gateway
     environment:
       <<: *env
@@ -264,7 +264,7 @@ services:
   # calls internal APIs with the ops certificate: never open it to the internet.
   admin:
     <<: *service
-    build: {context: ., dockerfile: Dockerfile.admin, args: {VERSION: "${VERSION:-dev}"}}
+    build: {context: ., dockerfile: Dockerfile.web, args: {SERVICE: admin, APP: admin, VERSION: "${VERSION:-dev}"}}
     image: payments/admin
     environment:
       <<: *env
