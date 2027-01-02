@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nuroqzavitex/payments/internal/platform/apperr"
 	"github.com/nuroqzavitex/payments/internal/platform/authn"
 	"github.com/nuroqzavitex/payments/internal/platform/httpx"
 )
@@ -29,7 +31,7 @@ type (
 		AccessToken  string `json:"access_token"`
 		TokenType    string `json:"token_type"`
 		ExpiresIn    int    `json:"expires_in"` // seconds
-		RefreshToken string `json:"refresh_token"`
+		RefreshToken string `json:"refresh_token,omitempty"` // not in a browser's session: it's in the cookie
 	}
 )
 
@@ -41,12 +43,14 @@ func toUserResponse(u User) userResponse {
 type Handler struct {
 	svc      *Service
 	verifier *authn.Verifier
+	secure   bool
 }
 
 // NewHandler returns a Handler that serves svc. verifier checks the access
-// tokens of requests to protected routes.
-func NewHandler(svc *Service, verifier *authn.Verifier) *Handler {
-	return &Handler{svc: svc, verifier: verifier}
+// tokens of requests to protected routes. secure is for production: session
+// cookies then only travel over HTTPS.
+func NewHandler(svc *Service, verifier *authn.Verifier, secure bool) *Handler {
+	return &Handler{svc: svc, verifier: verifier, secure: secure}
 }
 
 // Register adds the auth API's routes to mux.
@@ -55,6 +59,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/auth/login", httpx.HandlerFunc(h.login))
 	mux.Handle("POST /v1/auth/refresh", httpx.HandlerFunc(h.refresh))
 	mux.Handle("POST /v1/auth/logout", httpx.HandlerFunc(h.logout))
+	// The same three for browsers, which get the refresh token in a cookie.
+	mux.Handle("POST /v1/auth/session", httpx.HandlerFunc(h.startSession))
+	mux.Handle("POST /v1/auth/session/refresh", httpx.HandlerFunc(h.refreshSession))
+	mux.Handle("DELETE /v1/auth/session", httpx.HandlerFunc(h.endSession))
 	mux.Handle("GET /v1/auth/me", h.verifier.Require(httpx.HandlerFunc(h.me)))
 }
 
@@ -113,6 +121,71 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// sessionCookie holds a browser's refresh token. Scripts can't read it, other
+// sites' requests don't carry it, and neither do requests for anything but the
+// session itself. It's gone when the browser closes. value "" deletes it.
+func (h *Handler) sessionCookie(value string) *http.Cookie {
+	c := &http.Cookie{
+		Name: "session", Value: value, Path: "/v1/auth/session",
+		HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteStrictMode,
+	}
+	if h.secure {
+		c.Name = "__Secure-session" // browsers refuse one that was set over HTTP
+	}
+	if value == "" {
+		c.MaxAge = -1
+	}
+	return c
+}
+
+func (h *Handler) startSession(w http.ResponseWriter, r *http.Request) error {
+	var req credentials
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	t, err := h.svc.Login(r.Context(), req.Email, req.Password)
+	if err != nil {
+		return err
+	}
+	h.writeSession(w, r, t)
+	return nil
+}
+
+func (h *Handler) refreshSession(w http.ResponseWriter, r *http.Request) error {
+	c, err := r.Cookie(h.sessionCookie("").Name)
+	if err != nil {
+		return ErrInvalidRefreshToken
+	}
+	t, err := h.svc.Refresh(r.Context(), c.Value)
+	if errors.Is(err, apperr.ErrUnauthenticated) {
+		http.SetCookie(w, h.sessionCookie("")) // it will never work again
+	}
+	if err != nil {
+		return err
+	}
+	h.writeSession(w, r, t)
+	return nil
+}
+
+func (h *Handler) endSession(w http.ResponseWriter, r *http.Request) error {
+	if c, err := r.Cookie(h.sessionCookie("").Name); err == nil {
+		if err := h.svc.Logout(r.Context(), c.Value); err != nil {
+			return err
+		}
+	}
+	http.SetCookie(w, h.sessionCookie(""))
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// writeSession sends the access token to the page, and the refresh token to
+// the browser's cookies, where the page can't reach it.
+func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, t Tokens) {
+	http.SetCookie(w, h.sessionCookie(t.Refresh))
+	t.Refresh = ""
+	writeTokens(w, r, t)
 }
 
 // me returns the user the access token belongs to. Require guarantees there
