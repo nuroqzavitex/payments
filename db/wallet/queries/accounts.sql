@@ -26,3 +26,14 @@ WHERE account_id = $1;
 SELECT id FROM accounts
 WHERE id = $1
 FOR UPDATE;
+
+-- name: ListWallets :many
+-- A customer's wallets, with their balances: one per currency, so a handful.
+-- The balance is looked up wallet by wallet: joined, the view would first add
+-- up every account there is.
+SELECT a.id, a.currency, a.created_at, (
+    SELECT b.balance FROM account_balances b WHERE b.account_id = a.id
+)::bigint AS balance
+FROM accounts a
+WHERE a.kind = 'wallet' AND a.owner_id = @owner_id::uuid
+ORDER BY a.created_at, a.id;

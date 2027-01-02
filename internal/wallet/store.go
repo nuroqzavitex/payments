@@ -22,6 +22,8 @@ type (
 	Account        = walletdb.Account
 	AccountBalance = walletdb.AccountBalance
 	Entry          = walletdb.Entry
+	EntryLine      = walletdb.ListEntriesByAccountRow // an entry, and what it was for
+	Wallet         = walletdb.ListWalletsRow          // with its balance
 	NewAccount     = walletdb.CreateAccountParams
 	Direction      = walletdb.EntryDirection
 	Kind           = walletdb.AccountKind
@@ -103,6 +105,15 @@ func (s *Store) Account(ctx context.Context, id uuid.UUID) (Account, error) {
 	return acc, nil
 }
 
+// Wallets returns an owner's wallets, the oldest first.
+func (s *Store) Wallets(ctx context.Context, owner uuid.UUID) ([]Wallet, error) {
+	wallets, err := s.q.ListWallets(ctx, owner)
+	if err != nil {
+		return nil, fmt.Errorf("list wallets of %s: %w", owner, err)
+	}
+	return wallets, nil
+}
+
 // SystemAccount returns one of our own accounts by name and currency, like the
 // settlement account for USD.
 func (s *Store) SystemAccount(ctx context.Context, name, currency string) (Account, error) {
@@ -131,7 +142,7 @@ func (s *Store) Balance(ctx context.Context, id uuid.UUID) (AccountBalance, erro
 
 // Entries returns a page of an account's entries, newest first. Pass 0 as
 // before for the first page, then the id of the last entry you received.
-func (s *Store) Entries(ctx context.Context, id uuid.UUID, before int64, limit int32) ([]Entry, error) {
+func (s *Store) Entries(ctx context.Context, id uuid.UUID, before int64, limit int32) ([]EntryLine, error) {
 	if before <= 0 {
 		before = math.MaxInt64
 	}

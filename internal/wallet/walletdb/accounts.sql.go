@@ -7,6 +7,7 @@ package walletdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -135,6 +136,50 @@ func (q *Queries) ListAccountsByOwner(ctx context.Context, ownerID uuid.UUID) ([
 			&i.CreatedAt,
 			&i.Kind,
 			&i.Frozen,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWallets = `-- name: ListWallets :many
+SELECT a.id, a.currency, a.created_at, (
+    SELECT b.balance FROM account_balances b WHERE b.account_id = a.id
+)::bigint AS balance
+FROM accounts a
+WHERE a.kind = 'wallet' AND a.owner_id = $1::uuid
+ORDER BY a.created_at, a.id
+`
+
+type ListWalletsRow struct {
+	ID        uuid.UUID `json:"id"`
+	Currency  string    `json:"currency"`
+	CreatedAt time.Time `json:"created_at"`
+	Balance   int64     `json:"balance"`
+}
+
+// A customer's wallets, with their balances: one per currency, so a handful.
+// The balance is looked up wallet by wallet: joined, the view would first add
+// up every account there is.
+func (q *Queries) ListWallets(ctx context.Context, ownerID uuid.UUID) ([]ListWalletsRow, error) {
+	rows, err := q.db.Query(ctx, listWallets, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWalletsRow{}
+	for rows.Next() {
+		var i ListWalletsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Currency,
+			&i.CreatedAt,
+			&i.Balance,
 		); err != nil {
 			return nil, err
 		}
