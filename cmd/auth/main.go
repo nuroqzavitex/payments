@@ -107,7 +107,7 @@ func main() {
 
 	// The auth API, and a JSON 404 for everything else.
 	svc := auth.NewService(pool, signer, cfg.RefreshTTL)
-	handler := auth.NewHandler(svc, authn.NewVerifier(signer.PublicKey()))
+	handler := auth.NewHandler(svc, authn.NewVerifier(signer.PublicKey()), cfg.Env == "production")
 	handler.Register(mux)
 	// Users' email addresses, over mTLS: only the notification service may ask.
 	internal := http.NewServeMux()
