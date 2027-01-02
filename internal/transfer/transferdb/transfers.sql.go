@@ -284,6 +284,63 @@ func (q *Queries) ListSteps(ctx context.Context, transferID uuid.UUID) ([]Transf
 	return items, nil
 }
 
+const listTransfers = `-- name: ListTransfers :many
+SELECT id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, trace_context FROM transfers
+WHERE user_id = $1
+  AND (created_at, id) < ($2::timestamptz, $3::uuid)
+ORDER BY created_at DESC, id DESC
+LIMIT $4
+`
+
+type ListTransfersParams struct {
+	UserID     uuid.UUID
+	BeforeTime time.Time
+	BeforeID   uuid.UUID
+	PageSize   int32
+}
+
+// A page of a user's transfers, newest first, from before a given one.
+func (q *Queries) ListTransfers(ctx context.Context, arg ListTransfersParams) ([]Transfer, error) {
+	rows, err := q.db.Query(ctx, listTransfers,
+		arg.UserID,
+		arg.BeforeTime,
+		arg.BeforeID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Transfer
+	for rows.Next() {
+		var i Transfer
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.IdempotencyKey,
+			&i.FromWalletID,
+			&i.ToWalletID,
+			&i.Amount,
+			&i.Currency,
+			&i.State,
+			&i.FailureReason,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TraceContext,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserTransfers = `-- name: ListUserTransfers :many
 SELECT id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, trace_context FROM transfers
 WHERE user_id = $1 AND id <> $2

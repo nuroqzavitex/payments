@@ -27,6 +27,7 @@ func NewHandler(store *Store, wake func()) *Handler {
 // Register adds the transfer routes to mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/transfers", httpx.HandlerFunc(h.create))
+	mux.Handle("GET /v1/transfers", httpx.HandlerFunc(h.list))
 	mux.Handle("GET /v1/transfers/{id}", httpx.HandlerFunc(h.get))
 }
 
@@ -94,6 +95,21 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	if created {
 		h.wake()
 	}
+	return nil
+}
+
+// list is the transfers the caller sent, a page at a time.
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
+	limit, err := httpx.QueryInt(r, "limit", DefaultPageSize)
+	if err != nil {
+		return err
+	}
+	user, _ := authn.UserID(r.Context())
+	page, err := h.store.List(r.Context(), user, r.URL.Query().Get("cursor"), limit)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, page)
 	return nil
 }
 

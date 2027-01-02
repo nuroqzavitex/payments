@@ -1,10 +1,12 @@
 package transfer_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,5 +83,63 @@ func TestCreateValidation(t *testing.T) {
 				t.Errorf("errors %v, want one, about %s", f, tt.field)
 			}
 		})
+	}
+}
+
+// TestList pages through a user's transfers: newest first, each one once, and
+// nobody else's, even when several were created at the same moment.
+func TestList(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	pool, err := postgres.NewPool(t.Context(), postgresURL, 4)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	store := transfer.NewStore(pool)
+	alice, bob := uuid.New(), uuid.New()
+	create := func(user uuid.UUID) uuid.UUID {
+		tr, _, err := store.Create(t.Context(), transfer.NewTransfer{UserID: user, IdempotencyKey: uuid.NewString(),
+			FromWalletID: uuid.New(), ToWalletID: uuid.New(), Amount: 1500, Currency: "USD"})
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		return tr.ID
+	}
+	want := []uuid.UUID{create(alice), create(alice), create(alice), create(alice), create(alice)}
+	create(bob)
+	if _, err := pool.Exec(t.Context(), `UPDATE transfers SET created_at = date_trunc('day', created_at)
+		WHERE id = ANY($1)`, want[:3]); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(want[:3], func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	slices.Reverse(want)
+
+	var got []uuid.UUID
+	pages, cursor := 0, ""
+	for pages < 9 {
+		page, err := store.List(t.Context(), alice, cursor, 2)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		for _, tr := range page.Transfers {
+			got = append(got, tr.ID)
+		}
+		pages++
+		if cursor = page.NextCursor; cursor == "" {
+			break
+		}
+	}
+	if !slices.Equal(got, want) || pages != 3 {
+		t.Errorf("got %v in %d pages, want %v in 3", got, pages, want)
+	}
+	for _, q := range []string{"limit=0", "limit=101", "limit=x", "cursor=nope"} {
+		rr := httptest.NewRecorder()
+		newAPI(t).ServeHTTP(rr, httptest.NewRequest("GET", "/v1/transfers?"+q, nil))
+		if rr.Code < 400 || rr.Code > 499 {
+			t.Errorf("?%s: status %d, want a client error", q, rr.Code)
+		}
 	}
 }
