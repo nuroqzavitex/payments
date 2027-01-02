@@ -43,15 +43,8 @@ type ReviewPage struct {
 // Reviews returns a page of the review queue. An empty cursor starts with the
 // transfer that times out first.
 func (s *Store) Reviews(ctx context.Context, cursor string, limit int) (ReviewPage, error) {
-	var v apperr.ValidationError
-	if limit < 1 || limit > MaxPageSize {
-		v.Add("limit", fmt.Sprintf("must be between 1 and %d", MaxPageSize))
-	}
-	after, afterID, err := decodeCursor(cursor)
+	after, afterID, err := place(cursor, limit)
 	if err != nil {
-		v.Add("cursor", "invalid cursor")
-	}
-	if err := v.Err(); err != nil {
 		return ReviewPage{}, err
 	}
 	// One more than the page holds: if it comes back, there's another page.
@@ -81,8 +74,58 @@ func (s *Store) Reviews(ctx context.Context, cursor string, limit int) (ReviewPa
 	return page, nil
 }
 
-// A cursor is the last review's place in the queue: when it times out, and
-// its ID, for reviews that time out together. It's encoded so it's opaque:
+// A TransferPage is one page of a user's transfers, the newest first.
+// NextCursor fetches the page after it, and is empty on the last page.
+type TransferPage struct {
+	Transfers  []Transfer `json:"transfers"`
+	NextCursor string     `json:"next_cursor,omitempty"`
+}
+
+// List returns a page of the transfers a user sent. An empty cursor starts
+// with the newest one.
+func (s *Store) List(ctx context.Context, user uuid.UUID, cursor string, limit int) (TransferPage, error) {
+	before, beforeID, err := place(cursor, limit)
+	if err != nil {
+		return TransferPage{}, err
+	}
+	if cursor == "" {
+		before, beforeID = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), uuid.Max
+	}
+	rows, err := s.q.ListTransfers(ctx, transferdb.ListTransfersParams{
+		UserID:     user,
+		BeforeTime: before,
+		BeforeID:   beforeID,
+		PageSize:   int32(limit + 1),
+	})
+	if err != nil {
+		return TransferPage{}, fmt.Errorf("list transfers of %s: %w", user, err)
+	}
+	page := TransferPage{Transfers: make([]Transfer, 0, limit)}
+	if len(rows) > limit {
+		rows = rows[:limit]
+		page.NextCursor = encodeCursor(rows[limit-1].CreatedAt, rows[limit-1].ID)
+	}
+	for _, r := range rows {
+		page.Transfers = append(page.Transfers, fromRow(r))
+	}
+	return page, nil
+}
+
+// place checks a page's limit, and returns the place its cursor stands for.
+func place(cursor string, limit int) (time.Time, uuid.UUID, error) {
+	var v apperr.ValidationError
+	if limit < 1 || limit > MaxPageSize {
+		v.Add("limit", fmt.Sprintf("must be between 1 and %d", MaxPageSize))
+	}
+	t, id, err := decodeCursor(cursor)
+	if err != nil {
+		v.Add("cursor", "invalid cursor")
+	}
+	return t, id, v.Err()
+}
+
+// A cursor is the last item's place in its list: a time, like when a review
+// times out, and its ID, for items with the same time. It's encoded so it's opaque:
 // clients pass it back, but never build one.
 func encodeCursor(t time.Time, id uuid.UUID) string {
 	return base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, "%d:%s", t.UnixMicro(), id))
@@ -103,7 +146,7 @@ func decodeCursor(cursor string) (time.Time, uuid.UUID, error) {
 		return time.Time{}, uuid.Nil, errInvalid
 	}
 	id, err := uuid.Parse(rest)
-	// Only the one cursor we'd write for this place in the queue, and no time
+	// Only the one cursor we'd write for this place, and no time
 	// so far away that Postgres has no name for it.
 	t := time.UnixMicro(n)
 	if err != nil || encodeCursor(t, id) != cursor || t.Year() < 1 || t.Year() > 9999 {

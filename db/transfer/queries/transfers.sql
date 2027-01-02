@@ -57,3 +57,11 @@ SELECT * FROM transfers
 WHERE user_id = @user_id AND id <> @except_id
 ORDER BY created_at DESC
 LIMIT @page_size;
+
+-- name: ListTransfers :many
+-- A page of a user's transfers, newest first, from before a given one.
+SELECT * FROM transfers
+WHERE user_id = @user_id
+  AND (created_at, id) < (@before_time::timestamptz, @before_id::uuid)
+ORDER BY created_at DESC, id DESC
+LIMIT @page_size;
