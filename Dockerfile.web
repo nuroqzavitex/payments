@@ -1,12 +1,14 @@
 # syntax=docker/dockerfile:1
-# The admin service, with its web app inside: docker build -f Dockerfile.admin .
+# A service with a web app inside: the gateway has web/app, and admin web/admin.
+#   docker build -f Dockerfile.web --build-arg SERVICE=gateway --build-arg APP=app .
 # It's like Dockerfile, plus a stage that builds the app.
 
 FROM node:24-alpine AS web
+ARG APP
 WORKDIR /web
-COPY web/admin/package.json web/admin/package-lock.json ./
+COPY web/${APP}/package.json web/${APP}/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
-COPY web/admin ./
+COPY web/${APP} ./
 RUN npm run build
 
 FROM golang:1.26.12-alpine AS build
@@ -14,12 +16,14 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
-COPY --from=web /web/dist ./web/admin/dist
+ARG SERVICE
+ARG APP
 ARG VERSION=dev
+COPY --from=web /web/dist ./web/${APP}/dist
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
-    -o /out/service ./cmd/admin
+    -o /out/service ./cmd/${SERVICE}
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/service /service

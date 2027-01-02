@@ -1,4 +1,5 @@
-package admin
+// Package webapp serves a web app's built files.
+package webapp
 
 import (
 	"io/fs"
@@ -7,9 +8,14 @@ import (
 	"strings"
 )
 
-// newApp serves the web app's files. Its pages are routes in the browser, so
+// ContentSecurityPolicy lets an app load its own files, call its own origin,
+// and nothing else: no inline scripts, no other sites, and nobody may frame it.
+const ContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; object-src 'none'; " +
+	"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// Handler serves the app in files. Its pages are routes in the browser, so
 // any path without a file gets index.html, and the app takes it from there.
-func newApp(files fs.FS) http.Handler {
+func Handler(files fs.FS) http.Handler {
 	server := http.FileServerFS(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -17,6 +23,7 @@ func newApp(files fs.FS) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		w.Header().Set("Content-Security-Policy", ContentSecurityPolicy)
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		// The build puts a hash in these names: a new version is a new file.
 		if strings.HasPrefix(name, "assets/") {

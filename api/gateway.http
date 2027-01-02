@@ -72,6 +72,18 @@ Content-Type: application/json
 GET {{baseUrl}}/v1/wallets/{{walletId}}/balance
 Authorization: Bearer {{token}}
 
+### Alice's wallets, with their balances
+GET {{baseUrl}}/v1/wallets
+Authorization: Bearer {{token}}
+
+### What happened in one of them, newest first
+GET {{baseUrl}}/v1/wallets/{{walletId}}/entries?limit=20
+Authorization: Bearer {{token}}
+
+### The transfers she sent, newest first
+GET {{baseUrl}}/v1/transfers?limit=20
+Authorization: Bearer {{token}}
+
 ### Without a token
 GET {{baseUrl}}/v1/wallets/{{walletId}}/balance
 

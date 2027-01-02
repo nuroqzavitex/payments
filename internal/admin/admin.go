@@ -14,6 +14,7 @@ import (
 	"github.com/nuroqzavitex/payments/internal/platform/apperr"
 	"github.com/nuroqzavitex/payments/internal/platform/authn"
 	"github.com/nuroqzavitex/payments/internal/platform/httpx"
+	"github.com/nuroqzavitex/payments/internal/platform/webapp"
 )
 
 // Role is what a user needs to sign in here.
@@ -57,7 +58,7 @@ func New(cfg Config) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", noStore(limitBody(httpx.Routes(api))))
-	mux.Handle("/", newApp(cfg.App))
+	mux.Handle("/", webapp.Handler(cfg.App))
 
 	return httpx.Chain(httpx.Routes(mux),
 		httpx.Observe(),
@@ -103,8 +104,7 @@ func limitBody(next http.Handler) http.Handler {
 func secureHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; "+
-			"base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", webapp.ContentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")

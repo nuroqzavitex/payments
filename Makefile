@@ -126,7 +126,8 @@ slow-queries:
 		left(regexp_replace(query, '\s+', ' ', 'g'), 80) AS query FROM pg_stat_statements \
 		ORDER BY mean_exec_time DESC LIMIT 8"
 
-# The public API on port 8080, in front of the others.
+# The public API on port 8080, in front of the others, and our customers' web
+# app, once make web has built it.
 run-gateway:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/gateway ./cmd/gateway
 	@GATEWAY_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/gateway $(ARGS)
@@ -141,13 +142,17 @@ run-webhook:
 
 .PHONY: web test-web run-admin
 
-# The reviewers' web app, built into web/admin/dist, where the admin service
-# embeds it. To work on it: make run-admin, then npm run dev in web/admin.
+# Our web apps, each built into its dist directory, where a service embeds it:
+# web/app in the gateway, for customers, and web/admin in the admin service,
+# for reviewers. To work on one: run its service, then npm run dev next to it.
+WEB_APPS := app admin
 web:
-	@cd web/admin && npm ci --no-audit --no-fund && npm run build
+	@for a in $(WEB_APPS); do (cd web/$$a && npm ci --no-audit --no-fund && npm run build) || exit 1; done
 
 test-web:
-	@cd web/admin && npm ci --no-audit --no-fund && npm run check && npm test
+	@for a in $(WEB_APPS); do \
+		(cd web/$$a && npm ci --no-audit --no-fund && npm run check && npm test) || exit 1; \
+	done
 
 # The back office, on port 8086: run make web first.
 run-admin:
@@ -209,7 +214,8 @@ SERVICES := gateway wallet auth transfer notification webhook
 .PHONY: images deploy
 images:
 	@for s in $(SERVICES); do \
-		docker build -q --build-arg SERVICE=$$s --build-arg VERSION=$(TAG) -t payments/$$s:$(TAG) . \
+		case $$s in gateway) web="-f Dockerfile.web --build-arg APP=app" ;; *) web= ;; esac; \
+		docker build -q $$web --build-arg SERVICE=$$s --build-arg VERSION=$(TAG) -t payments/$$s:$(TAG) . \
 			|| exit 1; \
 	done
 	@kind load docker-image --name payments $(SERVICES:%=payments/%:$(TAG))

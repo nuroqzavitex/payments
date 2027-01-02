@@ -63,8 +63,8 @@ jobs:
         with:
           node-version: 24
       - run: make test-web
-      - run: npm audit --audit-level=high
-        working-directory: web/admin
+      - run: npm audit --audit-level=high --prefix web/app
+      - run: npm audit --audit-level=high --prefix web/admin
 
   # GitHub's Ubuntu runners have Docker, so testcontainers works as it does here.
   integration:
@@ -89,10 +89,12 @@ jobs:
       packages: write
     strategy:
       matrix:
-        service: [wallet, auth, transfer, notification, gateway, webhook]
+        service: [wallet, auth, transfer, notification, webhook]
         file: [Dockerfile]
         include:
-          - {service: admin, file: Dockerfile.admin} # it has a web app to build
+          # These two have a web app to build.
+          - {service: gateway, file: Dockerfile.web, app: app}
+          - {service: admin, file: Dockerfile.web, app: admin}
     steps:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - if: github.ref == 'refs/heads/main'
@@ -106,6 +108,7 @@ jobs:
           file: ${{ matrix.file }}
           build-args: |
             SERVICE=${{ matrix.service }}
+            APP=${{ matrix.app }}
             VERSION=${{ github.sha }}
           tags: ghcr.io/${{ github.repository }}/${{ matrix.service }}:${{ github.sha }}
           push: ${{ github.ref == 'refs/heads/main' }}

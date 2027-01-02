@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/nuroqzavitex/payments/internal/platform/redis"
 	"github.com/nuroqzavitex/payments/internal/platform/telemetry"
 	"github.com/nuroqzavitex/payments/internal/wallet/walletclient"
+	web "github.com/nuroqzavitex/payments/web/app"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc/credentials"
 )
@@ -89,6 +91,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	app := web.App()
+	if _, err := fs.Stat(app, "index.html"); err != nil {
+		logger.Warn("the web app isn't in this build, only the API: run make web, then build again")
+	}
+
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: gateway.New(gateway.Config{
@@ -102,6 +109,7 @@ func main() {
 			IPLimit:   cfg.IPLimit,
 			UserLimit: cfg.UserLimit,
 			Origins:   cfg.Origins,
+			App:       app,
 			Logger:    logger,
 		}),
 		// We face the internet: every phase of a request has a limit.
