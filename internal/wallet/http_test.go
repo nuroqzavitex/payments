@@ -84,7 +84,8 @@ type (
 	}
 	entriesJSON struct {
 		Entries []struct {
-			Amount wallet.Money `json:"amount"`
+			Amount      wallet.Money `json:"amount"`
+			Description string       `json:"description"`
 		} `json:"entries"`
 		NextCursor string `json:"next_cursor"`
 	}
@@ -202,6 +203,9 @@ func TestEntriesPagination(t *testing.T) {
 		}
 		page := decode[entriesJSON](t, rr)
 		for _, e := range page.Entries {
+			if e.Description != "deposit" {
+				t.Errorf("description = %q, want deposit", e.Description)
+			}
 			amounts = append(amounts, e.Amount.Amount)
 		}
 		pages++
@@ -212,6 +216,34 @@ func TestEntriesPagination(t *testing.T) {
 	// Newest first, and every entry exactly once.
 	if want := []int64{300, 200, 100}; !slices.Equal(amounts, want) || pages != 2 {
 		t.Errorf("got %v in %d pages, want %v in 2", amounts, pages, want)
+	}
+}
+
+func TestListWallets(t *testing.T) {
+	t.Parallel()
+	api := newAPI(t)
+	alice, bob := api.user(t), api.user(t)
+	usd, jpy := createWallet(t, alice, "USD"), createWallet(t, alice, "JPY")
+	createWallet(t, bob, "USD")
+	if rr := call(alice, "POST", "/v1/wallets/"+usd+"/deposits", `{"amount": 1500, "currency": "USD"}`); rr.Code != http.StatusCreated {
+		t.Fatalf("deposit: status %d: %s", rr.Code, rr.Body)
+	}
+	type listed struct {
+		ID      string       `json:"id"`
+		Balance wallet.Money `json:"balance"`
+	}
+	type list struct {
+		Wallets []listed `json:"wallets"`
+	}
+	// Alice's own, the oldest first, and the empty one too.
+	rr := call(alice, "GET", "/v1/wallets", "")
+	want := []listed{{usd, wallet.Money{Amount: 1500, Currency: "USD"}}, {jpy, wallet.Money{Currency: "JPY"}}}
+	if got := decode[list](t, rr).Wallets; rr.Code != http.StatusOK || !slices.Equal(got, want) {
+		t.Errorf("wallets = %d %v, want %v", rr.Code, got, want)
+	}
+	// Someone without wallets gets an empty list, not null.
+	if rr := call(api.user(t), "GET", "/v1/wallets", ""); !strings.Contains(rr.Body.String(), `"wallets":[]`) {
+		t.Errorf("no wallets: %s, want an empty list", rr.Body)
 	}
 }
 

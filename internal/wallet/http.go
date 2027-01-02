@@ -29,6 +29,14 @@ type (
 		WalletID uuid.UUID `json:"wallet_id"`
 		Balance  Money     `json:"balance"`
 	}
+	// A wallet in a list comes with its balance: no request for each.
+	walletsResponse struct {
+		Wallets []listedWallet `json:"wallets"`
+	}
+	listedWallet struct {
+		walletResponse
+		Balance Money `json:"balance"`
+	}
 	depositResponse struct {
 		TransactionID uuid.UUID `json:"transaction_id"`
 		WalletID      uuid.UUID `json:"wallet_id"`
@@ -45,6 +53,7 @@ type (
 	entryResponse struct {
 		ID            int64     `json:"id"`
 		TransactionID uuid.UUID `json:"transaction_id"`
+		Description   string    `json:"description"`
 		Direction     Direction `json:"direction"`
 		Amount        Money     `json:"amount"`
 		CreatedAt     time.Time `json:"created_at"`
@@ -85,6 +94,7 @@ func NewHandler(svc *Service, keys *idempotency.Store) *Handler {
 // Register adds the wallet API's routes to mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/wallets", httpx.HandlerFunc(h.createWallet))
+	mux.Handle("GET /v1/wallets", httpx.HandlerFunc(h.listWallets))
 	mux.Handle("GET /v1/wallets/{id}", httpx.HandlerFunc(h.getWallet))
 	mux.Handle("GET /v1/wallets/{id}/balance", httpx.HandlerFunc(h.getBalance))
 	mux.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
@@ -152,6 +162,24 @@ func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.Header().Set("Location", "/v1/wallets/"+acc.ID.String())
 	httpx.WriteJSON(w, r, http.StatusCreated, toWallet(acc))
+	return nil
+}
+
+// listWallets is the caller's own wallets: nobody's are listed for anyone else.
+func (h *Handler) listWallets(w http.ResponseWriter, r *http.Request) error {
+	owner := caller(r.Context())
+	wallets, err := h.svc.store.Wallets(r.Context(), owner)
+	if err != nil {
+		return err
+	}
+	resp := walletsResponse{Wallets: make([]listedWallet, len(wallets))}
+	for i, l := range wallets {
+		resp.Wallets[i] = listedWallet{
+			walletResponse: walletResponse{ID: l.ID, OwnerID: &owner, Currency: l.Currency, CreatedAt: l.CreatedAt},
+			Balance:        Money{Amount: l.Balance, Currency: l.Currency},
+		}
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, resp)
 	return nil
 }
 
@@ -254,6 +282,7 @@ func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
 		resp.Entries[i] = entryResponse{
 			ID:            e.ID,
 			TransactionID: e.TransactionID,
+			Description:   e.Description,
 			Direction:     e.Direction,
 			Amount:        Money{Amount: e.Amount, Currency: e.Currency},
 			CreatedAt:     e.CreatedAt,

@@ -248,7 +248,7 @@ const (
 // EntryPage is one page of a wallet's entries, newest first. NextCursor
 // fetches the page after it, and is empty on the last page.
 type EntryPage struct {
-	Entries    []Entry
+	Entries    []EntryLine
 	NextCursor string
 }
 

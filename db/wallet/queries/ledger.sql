@@ -10,10 +10,12 @@ RETURNING *;
 
 -- name: ListEntriesByAccount :many
 -- Newest first, one page at a time: pass the last id you saw as before_id.
-SELECT * FROM entries
-WHERE account_id = @account_id
-  AND id < @before_id
-ORDER BY id DESC
+SELECT e.*, t.description
+FROM entries e
+JOIN transactions t ON t.id = e.transaction_id
+WHERE e.account_id = @account_id
+  AND e.id < @before_id
+ORDER BY e.id DESC
 LIMIT @page_size;
 
 -- name: BalanceBefore :one
